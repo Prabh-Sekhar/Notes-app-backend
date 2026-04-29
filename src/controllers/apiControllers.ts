@@ -1,5 +1,11 @@
 import { v4 as uuidv4 } from "uuid";
 import { Request, Response } from 'express';
+import { z } from 'zod';
+
+const noteSchema = z.object({
+    title: z.string().optional(),
+    note_body: z.string()
+})
 
 type note = {
     id: string,
@@ -35,19 +41,20 @@ export function getNote(req: Request, res: Response) {
 }
 
 export function postNote(req: Request, res: Response) {
-    let title = req.body.title;
-    const note_body = req.body.note_body;
+    const result = noteSchema.safeParse(req.body);
 
-    if(!note_body) return res.status(400).json({
-        status: "error",
-        message: "Note not found"
-    });
+    if(!result.success) {
+        return res.status(400).json({
+            status: 'error',
+            message: result.error.format()
+        });
+    }
+    
+    const { title, note_body } = result.data;
 
-    if(!title) title = 'Untitled Note';
-
-    let new_note = {
+    const new_note = {
         id: uuidv4(),
-        title,
+        title: title || 'Untitled Note',
         note_body
     }
 
@@ -61,8 +68,15 @@ export function postNote(req: Request, res: Response) {
 
 export function updateNote(req: Request, res: Response) {
     const id = req.params.id;
-    const title = req.body.title;
-    const note_body = req.body.note_body;
+    
+    const result = noteSchema.safeParse(req.body);
+
+    if(!result.success) {
+        return res.status(400).json({
+            status: 'error',
+            message: result.error.format()
+        });
+    }
 
     const note: note | undefined = notes.find(n => n.id === id);
     
@@ -73,8 +87,10 @@ export function updateNote(req: Request, res: Response) {
         });
     }
 
-    note.title = title;
-    note.note_body = note_body;
+    const { title, note_body } = result.data;
+
+    if(title !== undefined) note.title = title;
+    if(note_body !== undefined) note.note_body = note_body;
 
     res.status(201).json({
         status: "success",
