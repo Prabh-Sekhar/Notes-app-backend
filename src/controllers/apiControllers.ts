@@ -1,6 +1,14 @@
 import { v4 as uuidv4 } from "uuid";
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import dotenv from 'dotenv';
+import { db } from '../db/db.js';
+import { notesTable  } from "../db/schema.js";
+import { eq } from 'drizzle-orm';
+
+dotenv.config({path: './src/.env'});
+
+const idSchema = z.string().uuid();
 
 const noteSchema = z.object({
     title: z.string().optional(),
@@ -15,32 +23,60 @@ type note = {
 
 let notes: note[] = [];
 
-export function getAllNotes(req: Request, res: Response) { 
-    res.json({
-        status: "success",
-        result: notes
-    })
+export async function getAllNotes(req: Request, res: Response) { 
+    try {
+        const notes: note[] = await db.select().from(notesTable);
+        
+        res.status(200).json({
+            status: "success",
+            result: notes
+        });
+    } catch (error) {
+        console.error('Internal Server Error:', error);
+        res.status(500).json({
+            status: "error",
+            message: "internal server error"
+        });
+    }
 }
 
-export function getNote(req: Request, res: Response) {
-    const id = req.params.id;
+export async function getNote(req: Request, res: Response) {
+    try {
+        const id_result = idSchema.safeParse(req.params.id);
 
-    for (const note of notes) {
-        if(note.id === id) {
-            res.status(200).json({
-                status: "success",
-                result: note
+        if(!id_result.success) {
+            return res.status(400).json({
+                status: 'error',
+                message: 'Invalid ID format'
             });
         }
-    }
 
-    res.status(404).json({
-        status: "error",
-        message: "Note not found"
-    });
+        const id = id_result.data;
+
+        const [note] = await db.select().from(notesTable).where(eq(notesTable.id, id as string));
+
+        if(!note) {
+            return res.status(404).json({
+                status: "error",
+                message: "Note not found"
+            });
+        }
+
+        res.status(200).json({
+            status: 'success',
+            result: note
+        });
+
+    } catch (error) {
+        console.error('Internal Server Error:', error);
+        res.status(500).json({
+            status: "error",
+            message: "internal server error"
+        });
+    }
 }
 
-export function postNote(req: Request, res: Response) {
+export async function postNote(req: Request, res: Response) {
     const result = noteSchema.safeParse(req.body);
 
     if(!result.success) {
@@ -58,16 +94,27 @@ export function postNote(req: Request, res: Response) {
         note_body
     }
 
-    notes.push(new_note);
+    const post = await db.insert(notesTable).values(new_note).returning();
 
-    res.status(200).json({
+    // notes.push(new_note);
+
+    res.status(201).json({
         status: "success",
-        body: new_note
+        result: post
     });
 }
 
-export function updateNote(req: Request, res: Response) {
-    const id = req.params.id;
+export async function updateNote(req: Request, res: Response) {
+    const id_result = idSchema.safeParse(req.params.id);
+
+    if(!id_result.success) {
+        return res.status(400).json({
+            status: 'error',
+            message: 'Invalid ID format'
+        });
+    }
+
+    const id = id_result.data;
     
     const result = noteSchema.safeParse(req.body);
 
@@ -78,32 +125,44 @@ export function updateNote(req: Request, res: Response) {
         });
     }
 
-    const note: note | undefined = notes.find(n => n.id === id);
+    const [updated_note] = await db.update(notesTable).set({
+        title: result.data.title,
+        note_body: result.data.note_body
+    }).where(eq(notesTable.id, id as string)).returning();
     
-    if(!note) {
+    if(!updated_note) {
         return res.status(404).json({
             status: 'error',
             message: 'Note not found'
         });
     }
 
-    const { title, note_body } = result.data;
-
-    if(title !== undefined) note.title = title;
-    if(note_body !== undefined) note.note_body = note_body;
-
-    res.status(201).json({
+    res.status(200).json({
         status: "success",
-        result: note
+        result: updated_note
     });
 }
 
-export function deleteNote(req: Request, res: Response) {
-    const id = req.params.id;
+export async function deleteNote(req: Request, res: Response) {
+    const id_result = idSchema.safeParse(req.params.id);
 
-    notes = notes.filter(note => note.id != id);
-    res.status(204).json({
-        status: "success",
-        message: "Note successfully deleted"
-    });
+    if(!id_result.success) {
+        return res.status(400).json({
+            status: 'error',
+            message: 'Invalid ID format'
+        });
+    }
+
+    const id = id_result.data;
+
+    const deleted = await db.delete(notesTable).where(eq(notesTable.id, id as string)).returning();
+
+    if(deleted.length === 0) {
+        return res.status(404).json({
+            status: 'error',
+            message: 'Note not found'
+        });
+    }
+
+    res.status(204).send();
 }
